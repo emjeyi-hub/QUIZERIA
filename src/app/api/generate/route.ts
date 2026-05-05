@@ -5,7 +5,7 @@ export async function POST(req: NextRequest) {
     const apiKey = process.env.GROQ_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
-        { error: "Groq API Key is missing. Please get one for free at console.groq.com and add GROQ_API_KEY to your .env.local file." },
+        { error: "Groq API Key is missing. Please add GROQ_API_KEY to your .env.local file." },
         { status: 500 }
       );
     }
@@ -16,7 +16,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing text or settings" }, { status: 400 });
     }
 
-    // Using Groq API (OpenAI-compatible)
     const url = "https://api.groq.com/openai/v1/chat/completions";
 
     const prompt = `
@@ -29,9 +28,8 @@ export async function POST(req: NextRequest) {
       1. Questions: ${settings.numQuestions}
       2. Difficulty: ${settings.difficulty}
       3. Language: ${settings.language}
-      4. Each question MUST have exactly four answer choices (A, B, C, D).
-      5. Answer choices must be terms/concepts only (max 3 words).
-      6. Return ONLY a valid JSON object.
+      4. STYLE: ${settings.style}
+      5. Correct Answer Distribution: Ensure the correct answers are distributed evenly across A, B, C, and D.
       
       JSON STRUCTURE:
       {
@@ -60,12 +58,12 @@ export async function POST(req: NextRequest) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "llama-3.3-70b-versatile", // Latest Llama 3.3 model
+        model: "llama-3.3-70b-versatile",
         messages: [
           { role: "system", content: "You are a quiz generation assistant that outputs only valid JSON." },
           { role: "user", content: prompt }
         ],
-        temperature: 0.5,
+        temperature: 0.7,
         response_format: { type: "json_object" }
       }),
     });
@@ -78,12 +76,39 @@ export async function POST(req: NextRequest) {
     const data = await response.json();
     let quizData = JSON.parse(data.choices[0].message.content);
 
-    // Force non-chronological order by shuffling the questions array in code
+    // ADVANCED SHUFFLING LOGIC
     if (quizData.questions && Array.isArray(quizData.questions)) {
+      // 1. First, shuffle the order of the questions themselves
       quizData.questions = quizData.questions
-        .map((value: any) => ({ value, sort: Math.random() }))
+        .map((q: any) => ({ q, sort: Math.random() }))
         .sort((a: any, b: any) => a.sort - b.sort)
-        .map(({ value }: any) => value);
+        .map(({ q }: any) => {
+          // 2. For each question, shuffle the options (A, B, C, D)
+          const optionEntries = Object.entries(q.options);
+          const correctText = q.options[q.correctAnswer];
+          
+          // Shuffle the option values
+          const shuffledValues = optionEntries
+            .map(([_, val]) => val)
+            .sort(() => Math.random() - 0.5);
+            
+          // Re-assign to A, B, C, D
+          const newOptions: any = {};
+          let newCorrectAnswer = "A";
+          
+          ["A", "B", "C", "D"].forEach((letter, index) => {
+            newOptions[letter] = shuffledValues[index];
+            if (shuffledValues[index] === correctText) {
+              newCorrectAnswer = letter;
+            }
+          });
+          
+          return {
+            ...q,
+            options: newOptions,
+            correctAnswer: newCorrectAnswer
+          };
+        });
     }
 
     return NextResponse.json(quizData);
